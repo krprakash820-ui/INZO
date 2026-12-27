@@ -1,0 +1,1906 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.get('email_verified', false) == true;
+    }
+
+    // Bootstrapped single primary admin (email_verified strictly enforced)
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.get('email', '') == 'krprakash820@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Validation Blueprints (synchronized verbatim with firebase-blueprint.json)
+    function isValidUserPrivateProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'email', 'phone', 'universityEmail', 'studentIdCode',
+        'emergencyContact', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'email', 'phone', 'universityEmail', 'studentIdCode',
+        'emergencyContact', 'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid == userId && isValidId(data.uid)
+      && data.email is string && data.email.size() <= 160
+      && data.phone is string && data.phone.size() <= 24
+      && data.universityEmail is string && data.universityEmail.size() <= 160
+      && data.studentIdCode is string && data.studentIdCode.size() <= 64
+      && data.emergencyContact is string && data.emergencyContact.size() <= 120
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidRoommateProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'college', 'courseYear', 'city', 'area',
+        'budgetMax', 'gender', 'preferredGender', 'sleepSchedule',
+        'foodPreference', 'cleanliness', 'studyHabit', 'moveInMonth',
+        'bio', 'verifiedStudent', 'photoUrl', 'lookingForRoommate',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'displayName', 'college', 'courseYear', 'city', 'area',
+        'budgetMax', 'gender', 'preferredGender', 'sleepSchedule',
+        'foodPreference', 'cleanliness', 'studyHabit', 'moveInMonth',
+        'bio', 'verifiedStudent', 'photoUrl', 'lookingForRoommate',
+        'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid == userId && isValidId(data.uid)
+      && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+      && data.college is string && data.college.size() <= 120
+      && data.courseYear is string && data.courseYear.size() <= 80
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.area is string && data.area.size() <= 80
+      && data.budgetMax is number && data.budgetMax >= 2000 && data.budgetMax <= 100000
+      && data.gender in ['Male', 'Female', 'Non-binary']
+      && data.preferredGender in ['Any', 'Male', 'Female']
+      && data.sleepSchedule in ['Early Bird', 'Night Owl', 'Flexible']
+      && data.foodPreference in ['Veg', 'Non-Veg', 'Eggetarian', 'Flexible']
+      && data.cleanliness in ['Neat & Tidy', 'Moderate', 'Relaxed']
+      && data.studyHabit in ['Quiet Room', 'Library', 'Collaborative']
+      && data.moveInMonth is string && data.moveInMonth.size() >= 2 && data.moveInMonth.size() <= 40
+      && data.bio is string && data.bio.size() <= 400
+      && data.verifiedStudent is bool
+      && data.photoUrl is string && (data.photoUrl == '' || isSafeMediaUrl(data.photoUrl))
+      && data.lookingForRoommate is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidHostelBooking(data) {
+      return data.keys().hasAll([
+        'userId', 'studentName', 'hostelId', 'hostelName', 'city', 'area',
+        'roomType', 'monthlyRent', 'securityDeposit', 'durationMonths',
+        'moveInDate', 'roommateNote', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'studentName', 'hostelId', 'hostelName', 'city', 'area',
+        'roomType', 'monthlyRent', 'securityDeposit', 'durationMonths',
+        'stayType', 'durationDays', 'durationLabel', 'nightlyRate', 'stayTotalINR',
+        'moveInDate', 'roommateNote', 'ownerId', 'studentPhone', 'studentEmail',
+        'studentCollege', 'hostelAddress', 'wardenName', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.userId is string && isValidId(data.userId)
+      && (data.userId == request.auth.uid || isAdmin())
+      && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 80
+      && data.hostelId is string && data.hostelId.size() >= 2 && data.hostelId.size() <= 64 && data.hostelId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.hostelName is string && data.hostelName.size() >= 2 && data.hostelName.size() <= 120
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.area is string && data.area.size() <= 80
+      && data.roomType in ['Single Studio', 'Twin Sharing', 'Triple Sharing']
+      && data.monthlyRent is number && data.monthlyRent >= 1000 && data.monthlyRent <= 150000
+      && data.securityDeposit is number && data.securityDeposit >= 0 && data.securityDeposit <= 300000
+      && data.durationMonths is number && data.durationMonths >= 1 && data.durationMonths <= 24
+      && (!('stayType' in data) || data.stayType in ['monthly', 'short_stay'])
+      && (!('durationDays' in data) || (data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 29))
+      && (!('durationLabel' in data) || (data.durationLabel is string && data.durationLabel.size() <= 40))
+      && (!('nightlyRate' in data) || (data.nightlyRate is number && data.nightlyRate >= 100 && data.nightlyRate <= 50000))
+      && (!('stayTotalINR' in data) || (data.stayTotalINR is number && data.stayTotalINR >= 100 && data.stayTotalINR <= 500000))
+      && data.moveInDate is string && data.moveInDate.size() >= 4 && data.moveInDate.size() <= 32
+      && data.roommateNote is string && data.roommateNote.size() <= 240
+      && (!('ownerId' in data) || (data.ownerId is string && isValidId(data.ownerId)))
+      && (!('studentPhone' in data) || (data.studentPhone is string && data.studentPhone.size() <= 24))
+      && (!('studentEmail' in data) || (data.studentEmail is string && data.studentEmail.size() <= 160))
+      && (!('studentCollege' in data) || (data.studentCollege is string && data.studentCollege.size() <= 120))
+      && (!('hostelAddress' in data) || (data.hostelAddress is string && data.hostelAddress.size() <= 200))
+      && (!('wardenName' in data) || (data.wardenName is string && data.wardenName.size() <= 80))
+      && data.status in ['Confirmed', 'Cancelled']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidRentalBooking(data) {
+      return data.keys().hasAll([
+        'userId', 'tenantName', 'tenantEmail', 'tenantPhone',
+        'rentalId', 'rentalTitle', 'category', 'city', 'area', 'address',
+        'monthlyRent', 'securityDeposit', 'maintenanceMonthly', 'leaseMonths',
+        'moveInDate', 'occupantsCount', 'notes',
+        'ownerId', 'ownerName', 'ownerPhone', 'ownerEmail',
+        'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'tenantName', 'tenantEmail', 'tenantPhone',
+        'rentalId', 'rentalTitle', 'category', 'city', 'area', 'address',
+        'monthlyRent', 'securityDeposit', 'maintenanceMonthly', 'leaseMonths',
+        'moveInDate', 'occupantsCount', 'notes',
+        'ownerId', 'ownerName', 'ownerPhone', 'ownerEmail',
+        'status', 'createdAt', 'updatedAt'
+      ])
+      && data.userId is string && isValidId(data.userId)
+      && (data.userId == request.auth.uid || isAdmin())
+      && data.tenantName is string && data.tenantName.size() >= 2 && data.tenantName.size() <= 80
+      && data.tenantEmail is string && data.tenantEmail.size() <= 160
+      && data.tenantPhone is string && data.tenantPhone.size() >= 7 && data.tenantPhone.size() <= 24
+      && data.rentalId is string && data.rentalId.size() >= 2 && data.rentalId.size() <= 64 && data.rentalId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.rentalTitle is string && data.rentalTitle.size() >= 2 && data.rentalTitle.size() <= 140
+      && data.category in ['Private Room', '1 BHK Home', '2 BHK Flat', 'Studio Apartment', 'Shared Apartment Room']
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.area is string && data.area.size() <= 80
+      && data.address is string && data.address.size() <= 200
+      && data.monthlyRent is number && data.monthlyRent >= 1000 && data.monthlyRent <= 250000
+      && data.securityDeposit is number && data.securityDeposit >= 0 && data.securityDeposit <= 500000
+      && data.maintenanceMonthly is number && data.maintenanceMonthly >= 0 && data.maintenanceMonthly <= 50000
+      && data.leaseMonths is number && data.leaseMonths >= 1 && data.leaseMonths <= 36
+      && data.moveInDate is string && data.moveInDate.size() >= 4 && data.moveInDate.size() <= 32
+      && data.occupantsCount is number && data.occupantsCount >= 1 && data.occupantsCount <= 8
+      && data.notes is string && data.notes.size() <= 240
+      && data.ownerId is string && isValidId(data.ownerId)
+      && data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80
+      && data.ownerPhone is string && data.ownerPhone.size() <= 24
+      && data.ownerEmail is string && data.ownerEmail.size() <= 160
+      && data.status in ['Confirmed', 'Cancelled']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidHostelReview(data) {
+      return data.keys().hasAll([
+        'userId', 'authorName', 'authorCollege', 'hostelId',
+        'rating', 'comment', 'verifiedStay', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'authorName', 'authorCollege', 'hostelId',
+        'rating', 'comment', 'verifiedStay', 'createdAt'
+      ])
+      && data.userId is string && isValidId(data.userId)
+      && (data.userId == request.auth.uid || isAdmin())
+      && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+      && data.authorCollege is string && data.authorCollege.size() <= 120
+      && data.hostelId is string && data.hostelId.size() >= 2 && data.hostelId.size() <= 64 && data.hostelId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.rating is number && data.rating >= 1 && data.rating <= 5
+      && data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 500
+      && data.verifiedStay is bool
+      && data.createdAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll([
+        'participantIds', 'creatorId', 'peerId', 'creatorName', 'peerName',
+        'peerCollege', 'peerCity', 'peerVerified', 'lastMessage', 'lastSenderId',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'participantIds', 'creatorId', 'peerId', 'creatorName', 'peerName',
+        'peerCollege', 'peerCity', 'peerVerified', 'lastMessage', 'lastSenderId',
+        'createdAt', 'updatedAt'
+      ])
+      && data.participantIds is list
+      && data.participantIds.size() == 2
+      && data.participantIds[0] is string && isValidId(data.participantIds[0])
+      && data.participantIds[1] is string && isValidId(data.participantIds[1])
+      && data.participantIds[0] != data.participantIds[1]
+      && data.creatorId is string && isValidId(data.creatorId) && data.creatorId in data.participantIds
+      && data.peerId is string && isValidId(data.peerId) && data.peerId in data.participantIds
+      && data.creatorId != data.peerId
+      && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
+      && data.peerName is string && data.peerName.size() >= 1 && data.peerName.size() <= 80
+      && data.peerCollege is string && data.peerCollege.size() <= 120
+      && data.peerCity is string && data.peerCity.size() <= 60
+      && data.peerVerified is bool
+      && data.lastMessage is string && data.lastMessage.size() <= 300
+      && data.lastSenderId is string && isValidId(data.lastSenderId) && data.lastSenderId in data.participantIds
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, conversationId) {
+      return data.keys().hasAll([
+        'conversationId', 'senderId', 'senderName', 'text', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'conversationId', 'senderId', 'senderName', 'text', 'createdAt'
+      ])
+      && data.conversationId is string && data.conversationId == conversationId && isValidId(data.conversationId)
+      && data.senderId is string && data.senderId == request.auth.uid && isValidId(data.senderId)
+      && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+      && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+      && data.createdAt is timestamp;
+    }
+
+    function isValidOwnerSubscription(data) {
+      return data.keys().hasAll([
+        'ownerId', 'ownerName', 'businessName', 'email', 'phone', 'gstOrRegNo',
+        'planTier', 'billingCycle', 'amountINR', 'status', 'renewalDate',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'ownerName', 'businessName', 'email', 'phone', 'gstOrRegNo',
+        'planTier', 'billingCycle', 'amountINR', 'status', 'renewalDate',
+        'paymentId', 'orderId', 'paymentGateway', 'paymentMethod', 'paymentStatus', 'receiptNo', 'lastPaidAt',
+        'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && isValidId(data.ownerId)
+      && (data.ownerId == request.auth.uid || isAdmin() || isActiveAuthorizedStaff())
+      && data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80
+      && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 120
+      && data.email is string && data.email.size() <= 160
+      && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24
+      && data.gstOrRegNo is string && data.gstOrRegNo.size() <= 40
+      && data.planTier in ['Starter', 'Growth', 'Campus Chain']
+      && data.billingCycle in ['Monthly', 'Annual']
+      && data.amountINR is number && data.amountINR >= 99 && data.amountINR <= 200000
+      && data.status in ['Active', 'Pending Verification', 'Rejected', 'Cancelled']
+      && data.renewalDate is string && data.renewalDate.size() >= 4 && data.renewalDate.size() <= 32
+      && (!('paymentId' in data) || (data.paymentId is string && data.paymentId.size() >= 2 && data.paymentId.size() <= 128))
+      && (!('orderId' in data) || (data.orderId is string && data.orderId.size() >= 2 && data.orderId.size() <= 128))
+      && (!('paymentGateway' in data) || data.paymentGateway in ['razorpay', 'stripe', 'sandbox'])
+      && (!('paymentMethod' in data) || data.paymentMethod in ['UPI', 'Card', 'NetBanking'])
+      && (!('paymentStatus' in data) || data.paymentStatus in ['Paid', 'Pending', 'Failed'])
+      && (!('receiptNo' in data) || (data.receiptNo is string && data.receiptNo.size() >= 3 && data.receiptNo.size() <= 64))
+      && (!('lastPaidAt' in data) || (data.lastPaidAt is string && data.lastPaidAt.size() >= 4 && data.lastPaidAt.size() <= 48))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function hasValidServerPaymentProof(data) {
+      return 'paymentStatus' in data && data.paymentStatus == 'Paid'
+        && 'orderId' in data && data.orderId is string && data.orderId.matches('^(order_|pi_)[a-zA-Z0-9_\\-]{4,120}$')
+        && 'paymentId' in data && data.paymentId is string && data.paymentId.matches('^(pay_|pi_)[a-zA-Z0-9_\\-]{4,120}$')
+        && 'receiptNo' in data && data.receiptNo is string && data.receiptNo.matches('^INV-[0-9]{8}-[A-F0-9]{8}$')
+        && 'lastPaidAt' in data && data.lastPaidAt is string && data.lastPaidAt.size() >= 8 && data.lastPaidAt.size() <= 48;
+    }
+
+    function isValidSubscriptionPayment(data) {
+      return data.keys().hasAll([
+        'subscriptionId', 'ownerId', 'ownerName', 'businessName', 'email',
+        'planTier', 'billingCycle', 'amountINR', 'purpose',
+        'paymentGateway', 'paymentMethod', 'paymentDetailLabel',
+        'orderId', 'paymentId', 'receiptNo', 'status', 'paidAtIso', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'subscriptionId', 'ownerId', 'ownerName', 'businessName', 'email',
+        'planTier', 'billingCycle', 'amountINR', 'purpose',
+        'paymentGateway', 'paymentMethod', 'paymentDetailLabel',
+        'orderId', 'paymentId', 'receiptNo', 'status', 'paidAtIso', 'createdAt'
+      ])
+      && data.subscriptionId is string && isValidId(data.subscriptionId)
+      && data.ownerId is string && isValidId(data.ownerId)
+      && (data.ownerId == request.auth.uid || isAdmin())
+      && data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80
+      && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 120
+      && data.email is string && data.email.size() <= 160
+      && data.planTier in ['Starter', 'Growth', 'Campus Chain']
+      && data.billingCycle in ['Monthly', 'Annual']
+      && data.amountINR is number && data.amountINR >= 99 && data.amountINR <= 200000
+      && data.purpose in ['new_subscription', 'plan_switch']
+      && data.paymentGateway in ['razorpay', 'stripe', 'sandbox']
+      && data.paymentMethod in ['UPI', 'Card', 'NetBanking']
+      && data.paymentDetailLabel is string && data.paymentDetailLabel.size() >= 2 && data.paymentDetailLabel.size() <= 64
+      && data.orderId is string && data.orderId.matches('^(order_|pi_)[a-zA-Z0-9_\\-]{4,120}$')
+      && data.paymentId is string && data.paymentId.matches('^(pay_|pi_)[a-zA-Z0-9_\\-]{4,120}$')
+      && data.receiptNo is string && data.receiptNo.matches('^INV-[0-9]{8}-[A-F0-9]{8}$')
+      && data.status == 'Paid'
+      && data.paidAtIso is string && data.paidAtIso.size() >= 4 && data.paidAtIso.size() <= 48
+      && data.createdAt is timestamp;
+    }
+
+    function isSafeMediaUrl(url) {
+      return url is string && url.size() >= 1 && url.size() <= 500
+        && url.matches('^(/uploads/hostel-media/|https://).*');
+    }
+
+    function isValidPhotoUrlList(urls) {
+      return urls is list
+        && urls.size() <= 6
+        && (urls.size() < 1 || isSafeMediaUrl(urls[0]))
+        && (urls.size() < 2 || isSafeMediaUrl(urls[1]))
+        && (urls.size() < 3 || isSafeMediaUrl(urls[2]))
+        && (urls.size() < 4 || isSafeMediaUrl(urls[3]))
+        && (urls.size() < 5 || isSafeMediaUrl(urls[4]))
+        && (urls.size() < 6 || isSafeMediaUrl(urls[5]));
+    }
+
+    function isValidOwnerRentalListing(data) {
+      return data.keys().hasAll([
+        'ownerId', 'ownerDisplayName', 'title', 'category', 'city', 'state', 'region',
+        'area', 'address', 'nearbyLandmark', 'furnishing', 'tenantPreference',
+        'bedrooms', 'bathrooms', 'areaSqFt', 'monthlyRent', 'securityDeposit',
+        'maintenanceMonthly', 'minLeaseMonths', 'availableFrom', 'amenities',
+        'description', 'planTier', 'active', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'ownerDisplayName', 'title', 'category', 'city', 'state', 'region',
+        'area', 'address', 'nearbyLandmark', 'furnishing', 'tenantPreference',
+        'bedrooms', 'bathrooms', 'areaSqFt', 'monthlyRent', 'securityDeposit',
+        'maintenanceMonthly', 'minLeaseMonths', 'availableFrom', 'amenities',
+        'description', 'photoUrls', 'planTier', 'active', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && isValidId(data.ownerId)
+      && (data.ownerId == request.auth.uid || isAdmin())
+      && data.ownerDisplayName is string && data.ownerDisplayName.size() >= 2 && data.ownerDisplayName.size() <= 80
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+      && data.category in ['Private Room', '1 BHK Home', '2 BHK Flat', 'Studio Apartment', 'Shared Apartment Room']
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.state is string && data.state.size() >= 2 && data.state.size() <= 60
+      && data.region in ['North', 'South', 'West', 'East', 'Central & NE']
+      && data.area is string && data.area.size() >= 2 && data.area.size() <= 80
+      && data.address is string && data.address.size() >= 5 && data.address.size() <= 200
+      && data.nearbyLandmark is string && data.nearbyLandmark.size() >= 2 && data.nearbyLandmark.size() <= 120
+      && data.furnishing in ['Fully Furnished', 'Semi-Furnished', 'Unfurnished']
+      && data.tenantPreference in ['Students & Working', 'Families & Students', 'Bachelors Only', 'Girls Only', 'Boys Only']
+      && data.bedrooms is number && data.bedrooms >= 1 && data.bedrooms <= 10
+      && data.bathrooms is number && data.bathrooms >= 1 && data.bathrooms <= 10
+      && data.areaSqFt is number && data.areaSqFt >= 80 && data.areaSqFt <= 10000
+      && data.monthlyRent is number && data.monthlyRent >= 1000 && data.monthlyRent <= 250000
+      && data.securityDeposit is number && data.securityDeposit >= 0 && data.securityDeposit <= 500000
+      && data.maintenanceMonthly is number && data.maintenanceMonthly >= 0 && data.maintenanceMonthly <= 50000
+      && data.minLeaseMonths is number && data.minLeaseMonths >= 1 && data.minLeaseMonths <= 36
+      && data.availableFrom is string && data.availableFrom.size() >= 2 && data.availableFrom.size() <= 60
+      && data.amenities is list && data.amenities.size() >= 1 && data.amenities.size() <= 12
+      && data.amenities[0] is string && data.amenities[0].size() <= 60
+      && data.description is string && data.description.size() >= 10 && data.description.size() <= 500
+      && (!('photoUrls' in data) || isValidPhotoUrlList(data.photoUrls))
+      && data.planTier in ['Starter', 'Growth', 'Campus Chain']
+      && data.active is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidOwnerRentalContact(data, rentalId) {
+      return data.keys().hasAll([
+        'rentalId', 'ownerId', 'ownerName', 'ownerPhone', 'ownerEmail',
+        'address', 'checkInInstructions', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'rentalId', 'ownerId', 'ownerName', 'ownerPhone', 'ownerEmail',
+        'address', 'checkInInstructions', 'createdAt', 'updatedAt'
+      ])
+      && data.rentalId is string && data.rentalId == rentalId && data.rentalId.size() >= 2 && data.rentalId.size() <= 64 && data.rentalId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.ownerId is string && isValidId(data.ownerId)
+      && (data.ownerId == request.auth.uid || isAdmin())
+      && data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80
+      && data.ownerPhone is string && data.ownerPhone.size() >= 7 && data.ownerPhone.size() <= 24
+      && data.ownerEmail is string && data.ownerEmail.size() <= 160
+      && data.address is string && data.address.size() >= 5 && data.address.size() <= 200
+      && data.checkInInstructions is string && data.checkInInstructions.size() <= 400
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidRentalBookingAccess(data) {
+      return data.keys().hasAll([
+        'bookingId', 'userId', 'rentalId', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'bookingId', 'userId', 'rentalId', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.bookingId is string && isValidId(data.bookingId)
+      && data.userId is string && isValidId(data.userId)
+      && (data.userId == request.auth.uid || isAdmin())
+      && data.rentalId is string && data.rentalId.size() >= 2 && data.rentalId.size() <= 64 && data.rentalId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.status in ['Confirmed', 'Cancelled']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function hasConfirmedRentalBookingAccess(rentalId) {
+      return exists(/databases/$(database)/documents/rental_booking_access/$(rentalId + '__' + request.auth.uid))
+        && get(/databases/$(database)/documents/rental_booking_access/$(rentalId + '__' + request.auth.uid)).data.status == 'Confirmed';
+    }
+
+    function isValidOwnerHostelListing(data) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'city', 'state', 'region', 'area', 'address',
+        'nearbyCampus', 'distanceToCampusKm', 'genderPolicy',
+        'triplePrice', 'twinPrice', 'singlePrice', 'securityDeposit',
+        'availableBeds', 'curfew', 'wardenName', 'description',
+        'facilities', 'planTier', 'active', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'name', 'city', 'state', 'region', 'area', 'address',
+        'nearbyCampus', 'distanceToCampusKm', 'genderPolicy',
+        'triplePrice', 'twinPrice', 'singlePrice',
+        'shortStayTriplePrice', 'shortStayTwinPrice', 'shortStaySinglePrice',
+        'securityDeposit', 'availableBeds', 'curfew', 'wardenName', 'description',
+        'facilities', 'photoUrls', 'videoUrl', 'planTier', 'active', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && isValidId(data.ownerId)
+      && (data.ownerId == request.auth.uid || isAdmin())
+      && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.state is string && data.state.size() >= 2 && data.state.size() <= 60
+      && data.region in ['North', 'South', 'West', 'East', 'Central & NE']
+      && data.area is string && data.area.size() >= 2 && data.area.size() <= 80
+      && data.address is string && data.address.size() >= 5 && data.address.size() <= 200
+      && data.nearbyCampus is string && data.nearbyCampus.size() >= 2 && data.nearbyCampus.size() <= 120
+      && data.distanceToCampusKm is number && data.distanceToCampusKm >= 0.1 && data.distanceToCampusKm <= 30
+      && data.genderPolicy in ['Co-ed', 'Boys Only', 'Girls Only']
+      && data.triplePrice is number && data.triplePrice >= 2000 && data.triplePrice <= 100000
+      && data.twinPrice is number && data.twinPrice >= 2000 && data.twinPrice <= 120000
+      && data.singlePrice is number && data.singlePrice >= 2000 && data.singlePrice <= 150000
+      && (!('shortStayTriplePrice' in data) || (data.shortStayTriplePrice is number && data.shortStayTriplePrice >= 100 && data.shortStayTriplePrice <= 50000))
+      && (!('shortStayTwinPrice' in data) || (data.shortStayTwinPrice is number && data.shortStayTwinPrice >= 100 && data.shortStayTwinPrice <= 50000))
+      && (!('shortStaySinglePrice' in data) || (data.shortStaySinglePrice is number && data.shortStaySinglePrice >= 100 && data.shortStaySinglePrice <= 50000))
+      && data.securityDeposit is number && data.securityDeposit >= 0 && data.securityDeposit <= 300000
+      && data.availableBeds is number && data.availableBeds >= 1 && data.availableBeds <= 500
+      && data.curfew is string && data.curfew.size() >= 2 && data.curfew.size() <= 100
+      && data.wardenName is string && data.wardenName.size() >= 2 && data.wardenName.size() <= 80
+      && data.description is string && data.description.size() >= 10 && data.description.size() <= 500
+      && data.facilities is list && data.facilities.size() >= 1 && data.facilities.size() <= 12
+      && data.facilities[0] is string && data.facilities[0].size() <= 60
+      && (!('photoUrls' in data) || isValidPhotoUrlList(data.photoUrls))
+      && (!('videoUrl' in data) || (data.videoUrl is string && (data.videoUrl == '' || isSafeMediaUrl(data.videoUrl))))
+      && data.planTier in ['Starter', 'Growth', 'Campus Chain']
+      && data.active is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidHostelOwnerContact(data, hostelId) {
+      return data.keys().hasAll([
+        'hostelId', 'ownerId', 'ownerName', 'businessName', 'ownerPhone',
+        'ownerEmail', 'wardenName', 'wardenPhone', 'address', 'curfew',
+        'checkInInstructions', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'hostelId', 'ownerId', 'ownerName', 'businessName', 'ownerPhone',
+        'ownerEmail', 'wardenName', 'wardenPhone', 'address', 'curfew',
+        'checkInInstructions', 'createdAt', 'updatedAt'
+      ])
+      && data.hostelId is string && data.hostelId == hostelId && data.hostelId.size() >= 2 && data.hostelId.size() <= 64 && data.hostelId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.ownerId is string && isValidId(data.ownerId)
+      && (data.ownerId == request.auth.uid || isAdmin())
+      && data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80
+      && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 120
+      && data.ownerPhone is string && data.ownerPhone.size() >= 7 && data.ownerPhone.size() <= 24
+      && data.ownerEmail is string && data.ownerEmail.size() <= 160
+      && data.wardenName is string && data.wardenName.size() >= 2 && data.wardenName.size() <= 80
+      && data.wardenPhone is string && data.wardenPhone.size() <= 24
+      && data.address is string && data.address.size() >= 5 && data.address.size() <= 200
+      && data.curfew is string && data.curfew.size() >= 2 && data.curfew.size() <= 100
+      && data.checkInInstructions is string && data.checkInInstructions.size() <= 400
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBookingAccess(data) {
+      return data.keys().hasAll([
+        'bookingId', 'userId', 'hostelId', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'bookingId', 'userId', 'hostelId', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.bookingId is string && isValidId(data.bookingId)
+      && data.userId is string && isValidId(data.userId)
+      && (data.userId == request.auth.uid || isAdmin())
+      && data.hostelId is string && data.hostelId.size() >= 2 && data.hostelId.size() <= 64 && data.hostelId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.status in ['Confirmed', 'Cancelled']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function hasConfirmedBookingAccess(hostelId) {
+      return exists(/databases/$(database)/documents/booking_access/$(hostelId + '__' + request.auth.uid))
+        && get(/databases/$(database)/documents/booking_access/$(hostelId + '__' + request.auth.uid)).data.status == 'Confirmed';
+    }
+
+    function isValidAdminRole(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'label', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'label', 'grantedBy', 'createdAt'])
+        && data.uid is string && data.uid == adminUid && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.label is string && data.label.size() >= 2 && data.label.size() <= 80
+        && data.grantedBy is string && data.grantedBy == request.auth.uid && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll([
+        'maintenanceBanner', 'allowNewBookings', 'allowOwnerRegistrations', 'allowReviews',
+        'starterMonthlyINR', 'growthMonthlyINR', 'chainMonthlyINR', 'supportContact',
+        'updatedBy', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'maintenanceBanner', 'allowNewBookings', 'allowOwnerRegistrations', 'allowReviews',
+        'starterMonthlyINR', 'growthMonthlyINR', 'chainMonthlyINR', 'supportContact',
+        'loginDateControlEnabled', 'loginAccessStartDate', 'loginAccessEndDate', 'loginClosedMessage',
+        'annualDiscountPercent', 'offersBannerText', 'plansConfigJson', 'promoCodesJson',
+        'updatedBy', 'updatedAt'
+      ])
+      && data.maintenanceBanner is string && data.maintenanceBanner.size() <= 240
+      && data.allowNewBookings is bool
+      && data.allowOwnerRegistrations is bool
+      && data.allowReviews is bool
+      && data.starterMonthlyINR is number && data.starterMonthlyINR >= 99 && data.starterMonthlyINR <= 50000
+      && data.growthMonthlyINR is number && data.growthMonthlyINR >= 99 && data.growthMonthlyINR <= 100000
+      && data.chainMonthlyINR is number && data.chainMonthlyINR >= 99 && data.chainMonthlyINR <= 200000
+      && data.supportContact is string && data.supportContact.size() <= 120
+      && (!('loginDateControlEnabled' in data) || data.loginDateControlEnabled is bool)
+      && (!('loginAccessStartDate' in data) || (data.loginAccessStartDate is string && data.loginAccessStartDate.size() <= 10))
+      && (!('loginAccessEndDate' in data) || (data.loginAccessEndDate is string && data.loginAccessEndDate.size() <= 10))
+      && (!('loginClosedMessage' in data) || (data.loginClosedMessage is string && data.loginClosedMessage.size() <= 240))
+      && (!('annualDiscountPercent' in data) || (data.annualDiscountPercent is number && data.annualDiscountPercent >= 0 && data.annualDiscountPercent <= 60))
+      && (!('offersBannerText' in data) || (data.offersBannerText is string && data.offersBannerText.size() <= 160))
+      && (!('plansConfigJson' in data) || (data.plansConfigJson is string && data.plansConfigJson.size() <= 8000))
+      && (!('promoCodesJson' in data) || (data.promoCodesJson is string && data.promoCodesJson.size() <= 6000))
+      && data.updatedBy is string && data.updatedBy == request.auth.uid && isValidId(data.updatedBy)
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidLoginLog(data) {
+      return data.keys().hasAll([
+        'userId', 'email', 'displayName', 'phone',
+        'loginMethod', 'loginDate', 'loginTime', 'status', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'email', 'displayName', 'phone',
+        'loginMethod', 'loginDate', 'loginTime', 'status', 'createdAt'
+      ])
+      && data.userId is string && isValidId(data.userId)
+      && (data.userId == request.auth.uid || isAdmin())
+      && data.email is string && data.email.size() <= 160
+      && data.displayName is string && data.displayName.size() <= 80
+      && data.phone is string && data.phone.size() <= 24
+      && data.loginMethod in ['Google', 'Google + OTP']
+      && data.loginDate is string && data.loginDate.size() == 10 && data.loginDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+      && data.loginTime is string && data.loginTime.size() >= 4 && data.loginTime.size() <= 16
+      && data.status in ['Allowed', 'Blocked']
+      && data.createdAt is timestamp;
+    }
+
+    function isValidAdminStaff(data) {
+      return data.keys().hasAll([
+        'name', 'email', 'phone', 'role', 'city', 'region',
+        'status', 'permissions', 'createdBy', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'name', 'email', 'emailLower', 'phone', 'role', 'city', 'region',
+        'status', 'authorizationStatus', 'authUid', 'authorizedBy', 'authorizedAtIso',
+        'permissions', 'createdBy', 'createdAt', 'updatedAt'
+      ])
+      && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+      && (!('emailLower' in data) || (data.emailLower is string && data.emailLower.size() >= 3 && data.emailLower.size() <= 160))
+      && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24
+      && data.role in ['City Manager', 'Verification Officer', 'Hostel Inspector', 'Support Lead', 'Operations Staff']
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.region in ['All India', 'North', 'South', 'West', 'East', 'Central & NE']
+      && data.status in ['Active', 'On Leave', 'Inactive']
+      && (!('authorizationStatus' in data) || data.authorizationStatus in ['Pending Approval', 'Authorized', 'Suspended'])
+      && (!('authUid' in data) || (data.authUid is string && data.authUid.size() <= 128))
+      && (!('authorizedBy' in data) || (data.authorizedBy is string && data.authorizedBy.size() <= 128))
+      && (!('authorizedAtIso' in data) || (data.authorizedAtIso is string && data.authorizedAtIso.size() <= 48))
+      && data.permissions is list && data.permissions.size() >= 1 && data.permissions.size() <= 7
+      && data.permissions.hasOnly(['Hostels', 'Home & Room Rent', 'Bookings', 'Students', 'Subscriptions', 'Reviews', 'Media'])
+      && data.createdBy is string && isValidId(data.createdBy)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isAuthorizedStaffDoc(staffId) {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && isValidId(staffId)
+        && exists(/databases/$(database)/documents/admin_staff/$(staffId))
+        && get(/databases/$(database)/documents/admin_staff/$(staffId)).data.emailLower == request.auth.token.email.lower()
+        && get(/databases/$(database)/documents/admin_staff/$(staffId)).data.authorizationStatus == 'Authorized'
+        && get(/databases/$(database)/documents/admin_staff/$(staffId)).data.status == 'Active'
+        && (
+          !('authUid' in get(/databases/$(database)/documents/admin_staff/$(staffId)).data)
+          || get(/databases/$(database)/documents/admin_staff/$(staffId)).data.authUid == ''
+          || get(/databases/$(database)/documents/admin_staff/$(staffId)).data.authUid == request.auth.uid
+        );
+    }
+
+    function isActiveAuthorizedStaff() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/authorized_staff_uids/$(request.auth.uid))
+        && isAuthorizedStaffDoc(
+          get(/databases/$(database)/documents/authorized_staff_uids/$(request.auth.uid)).data.staffId
+        );
+    }
+
+    function isValidAdminTask(data) {
+      return data.keys().hasAll([
+        'title', 'description', 'category', 'priority', 'status',
+        'city', 'assignedStaffId', 'assignedStaffName', 'dueDate',
+        'createdBy', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'title', 'description', 'category', 'priority', 'status',
+        'city', 'assignedStaffId', 'assignedStaffName',
+        'assignedStaffEmailLower', 'staffWorkNote',
+        'adminReviewStatus', 'adminReviewNote', 'reviewedByEmail', 'reviewedAtIso',
+        'dueDate', 'createdBy', 'createdAt', 'updatedAt'
+      ])
+      && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+      && data.description is string && data.description.size() <= 500
+      && data.category in ['Hostel Verification', 'Booking Support', 'Owner Onboarding', 'Student KYC', 'Media Audit', 'Maintenance', 'General']
+      && data.priority in ['Low', 'Medium', 'High', 'Urgent']
+      && data.status in ['Pending', 'In Progress', 'Review', 'Completed']
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.assignedStaffId is string && data.assignedStaffId.size() <= 128
+      && data.assignedStaffName is string && data.assignedStaffName.size() <= 80
+      && (!('assignedStaffEmailLower' in data) || (data.assignedStaffEmailLower is string && data.assignedStaffEmailLower.size() <= 160))
+      && (!('staffWorkNote' in data) || (data.staffWorkNote is string && data.staffWorkNote.size() <= 500))
+      && (!('adminReviewStatus' in data) || data.adminReviewStatus in ['Pending Review', 'Approved', 'Changes Requested'])
+      && (!('adminReviewNote' in data) || (data.adminReviewNote is string && data.adminReviewNote.size() <= 500))
+      && (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail.size() <= 160))
+      && (!('reviewedAtIso' in data) || (data.reviewedAtIso is string && data.reviewedAtIso.size() <= 48))
+      && data.dueDate is string && data.dueDate.size() >= 4 && data.dueDate.size() <= 32
+      && data.createdBy is string && isValidId(data.createdBy)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBookingNotification(data) {
+      return data.keys().hasAll([
+        'recipientId', 'recipientRole', 'actorUserId', 'bookingId', 'bookingKind',
+        'eventType', 'title', 'message', 'propertyId', 'propertyName', 'city',
+        'counterpartyName', 'counterpartyPhone', 'counterpartyEmail',
+        'moveInDate', 'amountINR', 'read', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'recipientId', 'recipientRole', 'actorUserId', 'bookingId', 'bookingKind',
+        'eventType', 'title', 'message', 'propertyId', 'propertyName', 'city',
+        'counterpartyName', 'counterpartyPhone', 'counterpartyEmail',
+        'moveInDate', 'amountINR', 'read', 'createdAt', 'updatedAt'
+      ])
+      && data.recipientId is string && isValidId(data.recipientId)
+      && data.recipientRole in ['customer', 'hostel_owner', 'room_owner']
+      && data.actorUserId is string && isValidId(data.actorUserId)
+      && (data.actorUserId == request.auth.uid || isAdmin())
+      && data.bookingId is string && isValidId(data.bookingId)
+      && data.bookingKind in ['hostel', 'rental']
+      && data.eventType in ['booking_confirmed', 'booking_cancelled']
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+      && data.message is string && data.message.size() >= 2 && data.message.size() <= 400
+      && data.propertyId is string && data.propertyId.size() >= 2 && data.propertyId.size() <= 64 && data.propertyId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.propertyName is string && data.propertyName.size() >= 2 && data.propertyName.size() <= 140
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.counterpartyName is string && data.counterpartyName.size() >= 2 && data.counterpartyName.size() <= 80
+      && data.counterpartyPhone is string && data.counterpartyPhone.size() <= 24
+      && data.counterpartyEmail is string && data.counterpartyEmail.size() <= 160
+      && data.moveInDate is string && data.moveInDate.size() <= 32
+      && data.amountINR is number && data.amountINR >= 0 && data.amountINR <= 500000
+      && data.read is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBookingNotificationRelation(data) {
+      return (
+        data.bookingKind == 'hostel'
+        && getAfter(/databases/$(database)/documents/bookings/$(data.bookingId)).data.userId == request.auth.uid
+        && (
+          (data.recipientRole == 'customer' && data.recipientId == request.auth.uid)
+          || (data.recipientRole == 'hostel_owner' && data.recipientId == getAfter(/databases/$(database)/documents/bookings/$(data.bookingId)).data.ownerId)
+        )
+      ) || (
+        data.bookingKind == 'rental'
+        && getAfter(/databases/$(database)/documents/rental_bookings/$(data.bookingId)).data.userId == request.auth.uid
+        && (
+          (data.recipientRole == 'customer' && data.recipientId == request.auth.uid)
+          || (data.recipientRole == 'room_owner' && data.recipientId == getAfter(/databases/$(database)/documents/rental_bookings/$(data.bookingId)).data.ownerId)
+        )
+      );
+    }
+
+    function isConversationParticipant(conversationId) {
+      return exists(/databases/$(database)/documents/conversations/$(conversationId))
+        && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+    }
+
+    // 1. Private User PII (strictly owner or verified admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserPrivateProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserPrivateProfile(incoming(), userId)
+        && (isOwner(userId) || isAdmin())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'email', 'phone', 'universityEmail', 'studentIdCode', 'emergencyContact', 'updatedAt'
+          ])
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 2. Public Roommate Profiles (zero raw PII; full admin oversight)
+    match /roommate_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin() || (resource != null && existing().lookingForRoommate == true));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.lookingForRoommate == true);
+      allow create: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidRoommateProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidRoommateProfile(incoming(), userId)
+        && (isOwner(userId) || isAdmin())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'college', 'courseYear', 'city', 'area',
+            'budgetMax', 'gender', 'preferredGender', 'sleepSchedule',
+            'foodPreference', 'cleanliness', 'studyHabit', 'moveInMonth',
+            'bio', 'verifiedStudent', 'photoUrl', 'lookingForRoommate', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(userId) && ((isVerifiedUser() && isOwner(userId)) || isAdmin());
+    }
+
+    // 3. Student Hostel Bookings (student, owning hostel partner, or verified admin; terminal state locked for students)
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn()
+        && isValidId(bookingId)
+        && resource != null
+        && (
+          existing().userId == request.auth.uid
+          || ('ownerId' in existing() && existing().ownerId == request.auth.uid)
+          || isAdmin()
+        );
+      allow list: if isAdmin()
+        || (isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.ownerId == request.auth.uid));
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidHostelBooking(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'Confirmed'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidHostelBooking(incoming())
+        && (existing().userId == request.auth.uid || isAdmin())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            // Action: CancelBooking (terminal state locking prevents reverting from Cancelled)
+            existing().status == 'Confirmed'
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // 4. Verified Hostel Reviews (admin moderation enabled)
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && resource != null && (isAdmin() || (existing().rating >= 1 && existing().rating <= 5));
+      allow list: if isAdmin() || (resource.data.rating >= 1 && resource.data.rating <= 5);
+      allow create: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidHostelReview(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(reviewId)
+        && isValidHostelReview(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['verifiedStay', 'comment', 'rating']);
+      allow delete: if isValidId(reviewId) && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
+    }
+
+    // 5. Private 1-to-1 Student Chat Conversations (admin moderation oversight)
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() && isValidId(conversationId) && resource != null && (request.auth.uid in existing().participantIds || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && request.auth.uid in resource.data.participantIds);
+      allow create: if isVerifiedUser()
+        && isValidId(conversationId)
+        && isValidConversation(incoming())
+        && incoming().creatorId == request.auth.uid
+        && incoming().lastSenderId == request.auth.uid
+        && request.auth.uid in incoming().participantIds
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(conversationId)
+        && isValidConversation(incoming())
+        && request.auth.uid in existing().participantIds
+        && incoming().participantIds == existing().participantIds
+        && incoming().creatorId == existing().creatorId
+        && incoming().peerId == existing().peerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: UpdateLastMessage
+          incoming().lastSenderId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'updatedAt'])
+        );
+      allow delete: if isAdmin() && isValidId(conversationId);
+
+      // 6. Messages Subcollection (Master Gate + Atomic Parent Sync + Admin Moderation)
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(conversationId)
+          && isValidId(messageId)
+          && (isAdmin() || isConversationParticipant(conversationId));
+        allow list: if isSignedIn()
+          && isValidId(conversationId)
+          && (isAdmin() || isConversationParticipant(conversationId));
+        allow create: if isVerifiedUser()
+          && isValidId(conversationId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), conversationId)
+          && incoming().createdAt == request.time
+          && isConversationParticipant(conversationId)
+          && getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.lastSenderId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isValidId(conversationId)
+          && isValidId(messageId)
+          && (
+            isAdmin()
+            || (isVerifiedUser() && existing().senderId == request.auth.uid && isConversationParticipant(conversationId))
+          );
+      }
+    }
+
+    // 7. Hostel Owner & INZO Partner Subscriptions (owner, verified admin, or active authorized staff)
+    match /owner_subscriptions/{subscriptionId} {
+      allow get: if isSignedIn() && isValidId(subscriptionId) && resource != null && (existing().ownerId == request.auth.uid || isAdmin() || isActiveAuthorizedStaff());
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isAdmin() || isActiveAuthorizedStaff();
+      allow create: if isVerifiedUser()
+        && isValidId(subscriptionId)
+        && isValidOwnerSubscription(incoming())
+        && (incoming().ownerId == request.auth.uid || isAdmin() || isActiveAuthorizedStaff())
+        && incoming().status in ['Active', 'Pending Verification']
+        && (
+          incoming().status == 'Pending Verification'
+          || isAdmin()
+          || isActiveAuthorizedStaff()
+          || hasValidServerPaymentProof(incoming())
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(subscriptionId)
+        && isValidOwnerSubscription(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin() || isActiveAuthorizedStaff())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isActiveAuthorizedStaff()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'planTier', 'billingCycle', 'amountINR', 'status', 'renewalDate', 'updatedAt'
+            ])
+          )
+          || (
+            existing().status in ['Active', 'Pending Verification']
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            existing().status == 'Active'
+            && incoming().status == 'Active'
+            && hasValidServerPaymentProof(incoming())
+            && (!('orderId' in existing()) || incoming().orderId != existing().orderId)
+            && (!('paymentId' in existing()) || incoming().paymentId != existing().paymentId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'planTier', 'billingCycle', 'amountINR', 'renewalDate',
+              'paymentId', 'orderId', 'paymentGateway', 'paymentMethod', 'paymentStatus', 'receiptNo', 'lastPaidAt',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(subscriptionId);
+    }
+
+    // 8. Owner-Registered Hostel Listings (public when active; zero raw owner PII)
+    match /owner_hostels/{hostelId} {
+      allow get: if isValidId(hostelId)
+        && resource != null
+        && (existing().active == true || isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid));
+      allow list: if isAdmin() || resource.data.active == true || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(hostelId)
+        && isValidOwnerHostelListing(incoming())
+        && (incoming().ownerId == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(hostelId)
+        && isValidOwnerHostelListing(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            // Action: ToggleListingOrUpdateRates
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'active', 'availableBeds', 'triplePrice', 'twinPrice', 'singlePrice',
+              'shortStayTriplePrice', 'shortStayTwinPrice', 'shortStaySinglePrice',
+              'photoUrls', 'videoUrl', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(hostelId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+    }
+
+    // 9. Legacy Admin Role Grants (single-admin mode: creation & updates permanently disabled)
+    match /admins/{adminUid} {
+      allow get: if isAdmin() && isValidId(adminUid);
+      allow list: if isAdmin();
+      allow create: if false;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    // 10. Global Platform Settings & Feature Controls (public read of non-PII config; admin-only write)
+    match /app_settings/{settingId} {
+      allow get: if settingId == 'global';
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && settingId == 'global'
+        && isValidAppSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && settingId == 'global'
+        && isValidAppSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 11. Operations Staff Directory (admin manages; verified staff can read their own record to check authorization and bind UID once)
+    match /admin_staff/{staffId} {
+      allow get: if isValidId(staffId) && (
+        isAdmin()
+        || (
+          isVerifiedUser()
+          && request.auth.token.email is string
+          && resource != null
+          && 'emailLower' in existing()
+          && existing().emailLower == request.auth.token.email.lower()
+        )
+      );
+      allow list: if isAdmin() || (
+        isVerifiedUser()
+        && request.auth.token.email is string
+        && 'emailLower' in resource.data
+        && resource.data.emailLower == request.auth.token.email.lower()
+      );
+      allow create: if isAdmin()
+        && isValidId(staffId)
+        && isValidAdminStaff(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(staffId) && (
+        (
+          isAdmin()
+          && isValidAdminStaff(incoming())
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+        )
+        || (
+          isVerifiedUser()
+          && request.auth.token.email is string
+          && 'emailLower' in existing()
+          && existing().emailLower == request.auth.token.email.lower()
+          && 'authorizationStatus' in existing()
+          && existing().authorizationStatus == 'Authorized'
+          && 'status' in existing()
+          && existing().status == 'Active'
+          && (!('authUid' in existing()) || existing().authUid == '')
+          && incoming().authUid == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['authUid', 'updatedAt'])
+          && incoming().updatedAt == request.time
+        )
+      );
+      allow delete: if isAdmin() && isValidId(staffId);
+    }
+
+    // 11B. Authorized Staff UID Pointer (live-checked against admin_staff on every task query)
+    match /authorized_staff_uids/{uid} {
+      allow get: if isValidId(uid) && (
+        isAdmin()
+        || (isVerifiedUser() && request.auth.uid == uid)
+      );
+      allow list: if isAdmin();
+      allow create, update: if isValidId(uid)
+        && incoming().keys().hasAll(['staffId', 'updatedAt'])
+        && incoming().keys().hasOnly(['staffId', 'updatedAt'])
+        && isValidId(incoming().staffId)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && request.auth.uid == uid
+            && isAuthorizedStaffDoc(incoming().staffId)
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // 12. Multi-Task Operations Control (admin manages; authorized active staff can view all tasks, handle assigned tasks, and claim unassigned tasks)
+    match /admin_tasks/{taskId} {
+      allow get: if isValidId(taskId) && (
+        isAdmin()
+        || isActiveAuthorizedStaff()
+        || (
+          isVerifiedUser()
+          && request.auth.token.email is string
+          && resource != null
+          && 'assignedStaffEmailLower' in existing()
+          && existing().assignedStaffEmailLower == request.auth.token.email.lower()
+          && isAuthorizedStaffDoc(existing().assignedStaffId)
+        )
+      );
+      allow list: if isAdmin()
+        || isActiveAuthorizedStaff()
+        || (
+          isVerifiedUser()
+          && request.auth.token.email is string
+          && 'assignedStaffEmailLower' in resource.data
+          && resource.data.assignedStaffEmailLower == request.auth.token.email.lower()
+          && isAuthorizedStaffDoc(resource.data.assignedStaffId)
+        );
+      allow create: if isAdmin()
+        && isValidId(taskId)
+        && isValidAdminTask(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(taskId) && (
+        (
+          isAdmin()
+          && isValidAdminTask(incoming())
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+        )
+        || (
+          isVerifiedUser()
+          && request.auth.token.email is string
+          && isAuthorizedStaffDoc(existing().assignedStaffId)
+          && (
+            !('assignedStaffEmailLower' in existing())
+            || existing().assignedStaffEmailLower == ''
+            || existing().assignedStaffEmailLower == request.auth.token.email.lower()
+          )
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'staffWorkNote', 'updatedAt'])
+          && incoming().status in ['Pending', 'In Progress', 'Review', 'Completed']
+          && (!('staffWorkNote' in incoming()) || (incoming().staffWorkNote is string && incoming().staffWorkNote.size() <= 500))
+          && incoming().updatedAt == request.time
+        )
+        || (
+          isVerifiedUser()
+          && request.auth.token.email is string
+          && existing().assignedStaffId == ''
+          && isAuthorizedStaffDoc(incoming().assignedStaffId)
+          && incoming().assignedStaffEmailLower == request.auth.token.email.lower()
+          && incoming().assignedStaffName is string && incoming().assignedStaffName.size() >= 1 && incoming().assignedStaffName.size() <= 80
+          && incoming().diff(existing()).affectedKeys().hasOnly(['assignedStaffId', 'assignedStaffName', 'assignedStaffEmailLower', 'status', 'staffWorkNote', 'updatedAt'])
+          && incoming().status in ['Pending', 'In Progress', 'Review', 'Completed']
+          && (!('staffWorkNote' in incoming()) || (incoming().staffWorkNote is string && incoming().staffWorkNote.size() <= 500))
+          && incoming().updatedAt == request.time
+        )
+      );
+      allow delete: if isAdmin() && isValidId(taskId);
+    }
+
+    // 13. Protected Hostel Owner Contact Details (unlocked strictly for owner, admin, or students with Confirmed booking_access)
+    match /hostel_owner_contacts/{hostelId} {
+      allow get: if isSignedIn()
+        && isValidId(hostelId)
+        && resource != null
+        && (
+          isAdmin()
+          || existing().ownerId == request.auth.uid
+          || hasConfirmedBookingAccess(hostelId)
+        );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(hostelId)
+        && isValidHostelOwnerContact(incoming(), hostelId)
+        && (incoming().ownerId == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(hostelId)
+        && isValidHostelOwnerContact(incoming(), hostelId)
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().hostelId == existing().hostelId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'ownerName', 'businessName', 'ownerPhone', 'ownerEmail',
+            'wardenName', 'wardenPhone', 'address', 'curfew', 'checkInInstructions', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(hostelId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+    }
+
+    // 14. Atomic Booking Access Proof (keyed by hostelId__userId; created strictly in atomic batch with a Confirmed booking)
+    match /booking_access/{accessId} {
+      allow get: if isSignedIn() && isValidId(accessId) && resource != null && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(accessId)
+        && isValidBookingAccess(incoming())
+        && incoming().userId == request.auth.uid
+        && accessId == incoming().hostelId + '__' + request.auth.uid
+        && incoming().status == 'Confirmed'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.userId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.hostelId == incoming().hostelId
+        && getAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.status == 'Confirmed';
+      allow update: if isVerifiedUser()
+        && isValidId(accessId)
+        && isValidBookingAccess(incoming())
+        && (existing().userId == request.auth.uid || isAdmin())
+        && incoming().userId == existing().userId
+        && incoming().hostelId == existing().hostelId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().status == 'Confirmed'
+            && getAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.userId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.hostelId == incoming().hostelId
+            && getAfter(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.status == 'Confirmed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bookingId', 'status', 'updatedAt'])
+          )
+          || (
+            existing().status == 'Confirmed'
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(accessId);
+    }
+
+    // 15. Home & Room Rent Bookings (tenant-owned or admin; terminal state locked)
+    match /rental_bookings/{bookingId} {
+      allow get: if isSignedIn()
+        && isValidId(bookingId)
+        && resource != null
+        && (
+          existing().userId == request.auth.uid
+          || existing().ownerId == request.auth.uid
+          || isAdmin()
+        );
+      allow list: if isAdmin()
+        || (isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.ownerId == request.auth.uid));
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidRentalBooking(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'Confirmed'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidRentalBooking(incoming())
+        && (existing().userId == request.auth.uid || isAdmin())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().status == 'Confirmed'
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // 16. Owner-Registered Home & Private Room Rental Listings (public when active; zero raw owner PII)
+    match /owner_rentals/{rentalId} {
+      allow get: if isValidId(rentalId)
+        && resource != null
+        && (existing().active == true || isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid));
+      allow list: if isAdmin() || resource.data.active == true || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(rentalId)
+        && isValidOwnerRentalListing(incoming())
+        && (incoming().ownerId == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(rentalId)
+        && isValidOwnerRentalListing(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'active', 'monthlyRent', 'securityDeposit', 'maintenanceMonthly', 'availableFrom', 'photoUrls', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(rentalId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+    }
+
+    // 17. Protected Homeowner Contact Details (unlocked strictly for owner, admin, or tenants with Confirmed rental_booking_access)
+    match /owner_rental_contacts/{rentalId} {
+      allow get: if isSignedIn()
+        && isValidId(rentalId)
+        && resource != null
+        && (
+          isAdmin()
+          || existing().ownerId == request.auth.uid
+          || hasConfirmedRentalBookingAccess(rentalId)
+        );
+      allow list: if isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(rentalId)
+        && isValidOwnerRentalContact(incoming(), rentalId)
+        && (incoming().ownerId == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(rentalId)
+        && isValidOwnerRentalContact(incoming(), rentalId)
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().rentalId == existing().rentalId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'ownerName', 'ownerPhone', 'ownerEmail', 'address', 'checkInInstructions', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(rentalId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+    }
+
+    // 18. Atomic Home & Room Rental Booking Access Proof (keyed by rentalId__userId)
+    match /rental_booking_access/{accessId} {
+      allow get: if isSignedIn() && isValidId(accessId) && resource != null && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(accessId)
+        && isValidRentalBookingAccess(incoming())
+        && incoming().userId == request.auth.uid
+        && accessId == incoming().rentalId + '__' + request.auth.uid
+        && incoming().status == 'Confirmed'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/rental_bookings/$(incoming().bookingId)).data.userId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/rental_bookings/$(incoming().bookingId)).data.rentalId == incoming().rentalId
+        && getAfter(/databases/$(database)/documents/rental_bookings/$(incoming().bookingId)).data.status == 'Confirmed';
+      allow update: if isVerifiedUser()
+        && isValidId(accessId)
+        && isValidRentalBookingAccess(incoming())
+        && (existing().userId == request.auth.uid || isAdmin())
+        && incoming().userId == existing().userId
+        && incoming().rentalId == existing().rentalId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().status == 'Confirmed'
+            && getAfter(/databases/$(database)/documents/rental_bookings/$(incoming().bookingId)).data.userId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/rental_bookings/$(incoming().bookingId)).data.rentalId == incoming().rentalId
+            && getAfter(/databases/$(database)/documents/rental_bookings/$(incoming().bookingId)).data.status == 'Confirmed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bookingId', 'status', 'updatedAt'])
+          )
+          || (
+            existing().status == 'Confirmed'
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(accessId);
+    }
+
+    // 19. Date-Indexed Login Audit Logs (own entries or verified admin)
+    match /login_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && resource != null && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidLoginLog(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    // 20. Subscription Payment Ledger (owner-readable/create-only receipts, Admin & active authorized Staff read)
+    match /subscription_payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && resource != null && (existing().ownerId == request.auth.uid || isAdmin() || isActiveAuthorizedStaff());
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isAdmin() || isActiveAuthorizedStaff();
+      allow create: if isVerifiedUser()
+        && isValidId(paymentId)
+        && isValidSubscriptionPayment(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(paymentId);
+    }
+
+    // 21. Post-Booking Notifications (customer, hostel owner, and room owner alerts tied atomically to bookings)
+    match /booking_notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && resource != null && (existing().recipientId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.recipientId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidBookingNotification(incoming())
+        && incoming().actorUserId == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isValidBookingNotificationRelation(incoming()));
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidBookingNotification(incoming())
+        && (existing().recipientId == request.auth.uid || isAdmin())
+        && incoming().recipientId == existing().recipientId
+        && incoming().recipientRole == existing().recipientRole
+        && incoming().actorUserId == existing().actorUserId
+        && incoming().bookingId == existing().bookingId
+        && incoming().bookingKind == existing().bookingKind
+        && incoming().eventType == existing().eventType
+        && incoming().propertyId == existing().propertyId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().read == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(notificationId) && (isAdmin() || (isVerifiedUser() && existing().recipientId == request.auth.uid));
+    }
+
+    // 22. Indian Regulatory Grievance Redressal, Listing Reports & DPDP Requests
+    function isValidGrievanceTicket(data) {
+      return data.keys().hasAll([
+        'ticketRef', 'reporterUid', 'reporterRole', 'reporterEmail', 'reporterPhone',
+        'category', 'subject', 'description', 'status', 'adminNote', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ticketRef', 'reporterUid', 'reporterRole', 'reporterEmail', 'reporterPhone',
+        'category', 'subject', 'description', 'targetListingId', 'status', 'adminNote',
+        'resolvedAtIso', 'createdAt', 'updatedAt'
+      ])
+      && data.ticketRef is string && data.ticketRef.matches('^GRV-[0-9]{8}-[A-Z0-9]{4}$')
+      && data.reporterUid is string && isValidId(data.reporterUid)
+      && data.reporterRole in ['user', 'owner', 'staff', 'admin']
+      && data.reporterEmail is string && data.reporterEmail.size() >= 5 && data.reporterEmail.size() <= 160
+      && data.reporterPhone is string && data.reporterPhone.size() <= 24
+      && data.category in [
+        'Fake or Misleading Listing',
+        'Safety or Harassment Concern',
+        'Booking or Refund Dispute',
+        'DPDP Data / Erasure Request',
+        'Illegal or Prohibited Content',
+        'Technical or Security Issue'
+      ]
+      && data.subject is string && data.subject.size() >= 5 && data.subject.size() <= 140
+      && data.description is string && data.description.size() >= 15 && data.description.size() <= 1500
+      && (!('targetListingId' in data) || (data.targetListingId is string && data.targetListingId.size() <= 80))
+      && data.status in ['Submitted', 'Acknowledged', 'In Review', 'Resolved', 'Dismissed']
+      && data.adminNote is string && data.adminNote.size() <= 500
+      && (!('resolvedAtIso' in data) || (data.resolvedAtIso is string && data.resolvedAtIso.size() <= 40))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    match /grievance_tickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && resource != null && (
+        existing().reporterUid == request.auth.uid
+        || isAdmin()
+        || isActiveAuthorizedStaff()
+      );
+      allow list: if isAdmin()
+        || isActiveAuthorizedStaff()
+        || (isSignedIn() && resource.data.reporterUid == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidGrievanceTicket(incoming())
+        && incoming().reporterUid == request.auth.uid
+        && (
+          incoming().reporterRole in ['user', 'owner']
+          || (incoming().reporterRole == 'admin' && isAdmin())
+          || (incoming().reporterRole == 'staff' && isActiveAuthorizedStaff())
+        )
+        && incoming().status == 'Submitted'
+        && incoming().adminNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidGrievanceTicket(incoming())
+        && (isAdmin() || isActiveAuthorizedStaff())
+        && incoming().ticketRef == existing().ticketRef
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().reporterRole == existing().reporterRole
+        && incoming().reporterEmail == existing().reporterEmail
+        && incoming().reporterPhone == existing().reporterPhone
+        && incoming().category == existing().category
+        && incoming().subject == existing().subject
+        && incoming().description == existing().description
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminNote', 'resolvedAtIso', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(ticketId);
+    }
+
+    // 23. User Room & Hostel Requirement Requests (shared with Admin, active authorized Staff, and active subscribed INZO Partners)
+    function isValidActivePartnerDoc(subId) {
+      return isValidId(subId)
+        && exists(/databases/$(database)/documents/owner_subscriptions/$(subId))
+        && get(/databases/$(database)/documents/owner_subscriptions/$(subId)).data.ownerId == request.auth.uid
+        && get(/databases/$(database)/documents/owner_subscriptions/$(subId)).data.status == 'Active';
+    }
+
+    function isActiveSubscribedPartner() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/active_partner_access/$(request.auth.uid))
+        && get(/databases/$(database)/documents/active_partner_access/$(request.auth.uid)).data.active == true
+        && isValidActivePartnerDoc(
+          get(/databases/$(database)/documents/active_partner_access/$(request.auth.uid)).data.subscriptionId
+        );
+    }
+
+    function isValidActivePartnerAccess(data) {
+      return data.keys().hasAll([
+        'subscriptionId', 'planTier', 'partnerName', 'partnerEmailLower',
+        'active', 'renewalDate', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'subscriptionId', 'planTier', 'partnerName', 'partnerEmailLower',
+        'active', 'renewalDate', 'updatedAt'
+      ])
+      && data.subscriptionId is string && isValidId(data.subscriptionId)
+      && data.planTier in ['Starter', 'Growth', 'Campus Chain']
+      && data.partnerName is string && data.partnerName.size() >= 2 && data.partnerName.size() <= 80
+      && data.partnerEmailLower is string && data.partnerEmailLower.size() <= 160
+      && data.active is bool
+      && data.renewalDate is string && data.renewalDate.size() >= 4 && data.renewalDate.size() <= 32
+      && data.updatedAt is timestamp;
+    }
+
+    match /active_partner_access/{uid} {
+      allow get: if isValidId(uid) && (
+        isAdmin()
+        || isActiveAuthorizedStaff()
+        || (isVerifiedUser() && request.auth.uid == uid)
+      );
+      allow list: if isAdmin() || isActiveAuthorizedStaff();
+      allow create, update: if isValidId(uid)
+        && isValidActivePartnerAccess(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || isActiveAuthorizedStaff()
+          || (
+            isVerifiedUser()
+            && request.auth.uid == uid
+            && incoming().active == true
+            && isValidActivePartnerDoc(incoming().subscriptionId)
+            && hasValidServerPaymentProof(get(/databases/$(database)/documents/owner_subscriptions/$(incoming().subscriptionId)).data)
+            && incoming().planTier == get(/databases/$(database)/documents/owner_subscriptions/$(incoming().subscriptionId)).data.planTier
+          )
+        );
+      allow delete: if isValidId(uid) && (
+        isAdmin()
+        || isActiveAuthorizedStaff()
+        || (isVerifiedUser() && request.auth.uid == uid)
+      );
+    }
+
+    function isValidStayRequest(data) {
+      return data.keys().hasAll([
+        'requestRef', 'userId', 'requesterName', 'requesterPhone', 'requesterEmail',
+        'propertyType', 'stayDuration', 'state', 'city', 'locality',
+        'genderPreference', 'roomPreference', 'budgetMaxINR', 'occupantsCount',
+        'moveInDate', 'facilities', 'notes', 'status',
+        'assignedStaffId', 'assignedStaffName', 'staffNote', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'requestRef', 'userId', 'requesterName', 'requesterPhone', 'requesterEmail',
+        'propertyType', 'stayDuration', 'state', 'city', 'locality',
+        'locationLat', 'locationLng', 'locationAccuracyM',
+        'genderPreference', 'roomPreference', 'budgetMaxINR', 'occupantsCount',
+        'moveInDate', 'facilities', 'notes', 'status',
+        'assignedStaffId', 'assignedStaffName', 'assignedStaffEmailLower',
+        'staffNote', 'claimedPartnerId', 'claimedPartnerName', 'partnerNote',
+        'createdAt', 'updatedAt'
+      ])
+      && data.requestRef is string && data.requestRef.size() == 17 && data.requestRef.matches('^REQ-[0-9]{8}-[A-Z0-9]{4}$')
+      && data.userId is string && isValidId(data.userId)
+      && data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 80
+      && data.requesterPhone is string && data.requesterPhone.size() >= 7 && data.requesterPhone.size() <= 24
+      && data.requesterEmail is string && data.requesterEmail.size() <= 160
+      && data.propertyType in ['Any Hostel or Room', 'Hostel', 'Private Room', 'Shared Room', '1 BHK Home', '2 BHK Flat', 'Studio Apartment']
+      && data.stayDuration in ['Short Stay (1-29 days)', 'Monthly (1-5 months)', 'Long Term (6+ months)']
+      && data.state is string && data.state.size() >= 2 && data.state.size() <= 60
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.locality is string && data.locality.size() >= 2 && data.locality.size() <= 160
+      && (!('locationLat' in data) || (data.locationLat is number && data.locationLat >= -90 && data.locationLat <= 90))
+      && (!('locationLng' in data) || (data.locationLng is number && data.locationLng >= -180 && data.locationLng <= 180))
+      && (!('locationAccuracyM' in data) || (data.locationAccuracyM is number && data.locationAccuracyM >= 0 && data.locationAccuracyM <= 100000))
+      && data.genderPreference in ['Any', 'Boys Only', 'Girls Only', 'Co-ed']
+      && data.roomPreference in ['Any', 'Single Room', 'Twin Sharing', 'Triple Sharing', 'Full Home / Flat']
+      && data.budgetMaxINR is number && data.budgetMaxINR >= 100 && data.budgetMaxINR <= 250000
+      && data.occupantsCount is number && data.occupantsCount >= 1 && data.occupantsCount <= 8
+      && data.moveInDate is string && data.moveInDate.size() >= 4 && data.moveInDate.size() <= 32
+      && data.facilities is list && data.facilities.size() <= 10
+      && (data.facilities.size() == 0 || (data.facilities[0] is string && data.facilities[0].size() <= 60))
+      && data.notes is string && data.notes.size() <= 600
+      && data.status in ['New', 'Reviewing', 'Contacted', 'Matched', 'Closed', 'Cancelled']
+      && data.assignedStaffId is string && data.assignedStaffId.size() <= 128
+      && data.assignedStaffName is string && data.assignedStaffName.size() <= 80
+      && (!('assignedStaffEmailLower' in data) || (data.assignedStaffEmailLower is string && data.assignedStaffEmailLower.size() <= 160))
+      && data.staffNote is string && data.staffNote.size() <= 600
+      && (!('claimedPartnerId' in data) || (data.claimedPartnerId is string && data.claimedPartnerId.size() <= 128))
+      && (!('claimedPartnerName' in data) || (data.claimedPartnerName is string && data.claimedPartnerName.size() <= 80))
+      && (!('partnerNote' in data) || (data.partnerNote is string && data.partnerNote.size() <= 600))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    match /stay_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && resource != null && (
+        existing().userId == request.auth.uid
+        || isAdmin()
+        || isActiveAuthorizedStaff()
+        || isActiveSubscribedPartner()
+      );
+      allow list: if isAdmin()
+        || isActiveAuthorizedStaff()
+        || isActiveSubscribedPartner()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidStayRequest(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'New'
+        && incoming().assignedStaffId == ''
+        && incoming().assignedStaffName == ''
+        && incoming().staffNote == ''
+        && (!('claimedPartnerId' in incoming()) || incoming().claimedPartnerId == '')
+        && (!('claimedPartnerName' in incoming()) || incoming().claimedPartnerName == '')
+        && (!('partnerNote' in incoming()) || incoming().partnerNote == '')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidStayRequest(incoming())
+        && incoming().requestRef == existing().requestRef
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (isAdmin() || isActiveAuthorizedStaff())
+            && incoming().requesterName == existing().requesterName
+            && incoming().requesterPhone == existing().requesterPhone
+            && incoming().requesterEmail == existing().requesterEmail
+            && incoming().propertyType == existing().propertyType
+            && incoming().stayDuration == existing().stayDuration
+            && incoming().state == existing().state
+            && incoming().city == existing().city
+            && incoming().locality == existing().locality
+            && incoming().budgetMaxINR == existing().budgetMaxINR
+            && incoming().occupantsCount == existing().occupantsCount
+            && incoming().moveInDate == existing().moveInDate
+            && incoming().notes == existing().notes
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'assignedStaffId', 'assignedStaffName', 'assignedStaffEmailLower', 'staffNote', 'updatedAt'
+            ])
+          )
+          || (
+            isActiveSubscribedPartner()
+            && existing().status in ['New', 'Reviewing', 'Contacted', 'Matched']
+            && incoming().status in ['Reviewing', 'Contacted', 'Matched']
+            && (!('claimedPartnerId' in existing()) || existing().claimedPartnerId == '' || existing().claimedPartnerId == request.auth.uid)
+            && incoming().claimedPartnerId == request.auth.uid
+            && incoming().requesterName == existing().requesterName
+            && incoming().requesterPhone == existing().requesterPhone
+            && incoming().requesterEmail == existing().requesterEmail
+            && incoming().propertyType == existing().propertyType
+            && incoming().stayDuration == existing().stayDuration
+            && incoming().state == existing().state
+            && incoming().city == existing().city
+            && incoming().locality == existing().locality
+            && incoming().budgetMaxINR == existing().budgetMaxINR
+            && incoming().occupantsCount == existing().occupantsCount
+            && incoming().moveInDate == existing().moveInDate
+            && incoming().notes == existing().notes
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'claimedPartnerId', 'claimedPartnerName', 'partnerNote', 'updatedAt'
+            ])
+          )
+          || (
+            existing().userId == request.auth.uid
+            && existing().status in ['New', 'Reviewing', 'Contacted', 'Matched']
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    // 24. INZO Partner Commission Earnings Ledger
+    function isValidPartnerEarning(data) {
+      return data.keys().hasAll([
+        'partnerId', 'partnerName', 'partnerEmail', 'subscriptionId', 'planTier',
+        'requestId', 'requestRef', 'city', 'propertyType', 'stayDuration',
+        'bookingValueINR', 'commissionPercent', 'earningAmountINR',
+        'status', 'partnerNote', 'adminNote', 'payoutRef', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'partnerId', 'partnerName', 'partnerEmail', 'subscriptionId', 'planTier',
+        'requestId', 'requestRef', 'city', 'propertyType', 'stayDuration',
+        'bookingValueINR', 'commissionPercent', 'earningAmountINR',
+        'status', 'partnerNote', 'adminNote', 'payoutRef', 'createdAt', 'updatedAt'
+      ])
+      && data.partnerId is string && isValidId(data.partnerId)
+      && data.partnerName is string && data.partnerName.size() >= 2 && data.partnerName.size() <= 80
+      && data.partnerEmail is string && data.partnerEmail.size() <= 160
+      && data.subscriptionId is string && isValidId(data.subscriptionId)
+      && data.planTier in ['Starter', 'Growth', 'Campus Chain']
+      && data.requestId is string && isValidId(data.requestId)
+      && data.requestRef is string && data.requestRef.size() == 17 && data.requestRef.matches('^REQ-[0-9]{8}-[A-Z0-9]{4}$')
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.propertyType in ['Any Hostel or Room', 'Hostel', 'Private Room', 'Shared Room', '1 BHK Home', '2 BHK Flat', 'Studio Apartment']
+      && data.stayDuration in ['Short Stay (1-29 days)', 'Monthly (1-5 months)', 'Long Term (6+ months)']
+      && data.bookingValueINR is number && data.bookingValueINR >= 100 && data.bookingValueINR <= 500000
+      && data.commissionPercent is number && data.commissionPercent in [8, 12, 15]
+      && data.earningAmountINR is number && data.earningAmountINR >= 10 && data.earningAmountINR <= 100000
+      && data.status in ['Pending Review', 'Approved', 'Paid', 'Rejected']
+      && data.partnerNote is string && data.partnerNote.size() <= 400
+      && data.adminNote is string && data.adminNote.size() <= 400
+      && data.payoutRef is string && data.payoutRef.size() <= 80
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    match /partner_earnings/{earningId} {
+      allow get: if isSignedIn() && isValidId(earningId) && resource != null && (
+        existing().partnerId == request.auth.uid
+        || isAdmin()
+        || isActiveAuthorizedStaff()
+      );
+      allow list: if isAdmin()
+        || isActiveAuthorizedStaff()
+        || (isSignedIn() && resource.data.partnerId == request.auth.uid);
+      allow create: if isActiveSubscribedPartner()
+        && isValidId(earningId)
+        && isValidPartnerEarning(incoming())
+        && incoming().partnerId == request.auth.uid
+        && incoming().status == 'Pending Review'
+        && incoming().adminNote == ''
+        && incoming().payoutRef == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().subscriptionId == get(/databases/$(database)/documents/active_partner_access/$(request.auth.uid)).data.subscriptionId
+        && incoming().planTier == get(/databases/$(database)/documents/owner_subscriptions/$(incoming().subscriptionId)).data.planTier
+        && (
+          (incoming().planTier == 'Starter' && incoming().commissionPercent == 8)
+          || (incoming().planTier == 'Growth' && incoming().commissionPercent == 12)
+          || (incoming().planTier == 'Campus Chain' && incoming().commissionPercent == 15)
+        )
+        && incoming().earningAmountINR <= (incoming().bookingValueINR * incoming().commissionPercent / 100) + 1
+        && exists(/databases/$(database)/documents/stay_requests/$(incoming().requestId))
+        && get(/databases/$(database)/documents/stay_requests/$(incoming().requestId)).data.claimedPartnerId == request.auth.uid
+        && get(/databases/$(database)/documents/stay_requests/$(incoming().requestId)).data.requestRef == incoming().requestRef;
+      allow update: if isVerifiedUser()
+        && isValidId(earningId)
+        && isValidPartnerEarning(incoming())
+        && (isAdmin() || isActiveAuthorizedStaff())
+        && incoming().partnerId == existing().partnerId
+        && incoming().subscriptionId == existing().subscriptionId
+        && incoming().planTier == existing().planTier
+        && incoming().requestId == existing().requestId
+        && incoming().requestRef == existing().requestRef
+        && incoming().bookingValueINR == existing().bookingValueINR
+        && incoming().commissionPercent == existing().commissionPercent
+        && incoming().partnerNote == existing().partnerNote
+        && incoming().earningAmountINR <= (incoming().bookingValueINR * incoming().commissionPercent / 100) + 1
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'earningAmountINR', 'adminNote', 'payoutRef', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(earningId);
+    }
+
+    // 25. INZO Partner KYC Applications (masked Aadhaar/PAN last-4 + protected photo/selfie endpoints; 24h Admin/Staff verification)
+    function isValidPartnerApplication(data, applicantUid) {
+      return data.keys().hasAll([
+        'uid', 'fullName', 'fatherOrGuardianName', 'dob', 'partnerType',
+        'businessName', 'phone', 'emergencyContactName', 'emergencyContactPhone', 'email',
+        'state', 'city', 'pinCode', 'address', 'gstOrRegNo',
+        'aadhaarLast4', 'panLast4', 'aadhaarFrontUrl', 'aadhaarBackUrl', 'selfieUrl',
+        'safetyDeclarationAccepted',
+        'planTier', 'billingCycle', 'amountINR', 'subscriptionId',
+        'verificationStatus', 'reviewNote', 'reviewedByEmail', 'reviewedAtIso',
+        'submittedAtIso', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'fullName', 'fatherOrGuardianName', 'dob', 'partnerType',
+        'businessName', 'phone', 'emergencyContactName', 'emergencyContactPhone', 'email',
+        'state', 'city', 'pinCode', 'address', 'gstOrRegNo',
+        'aadhaarLast4', 'panLast4', 'aadhaarFrontUrl', 'aadhaarBackUrl', 'selfieUrl',
+        'safetyDeclarationAccepted',
+        'planTier', 'billingCycle', 'amountINR', 'subscriptionId',
+        'verificationStatus', 'reviewNote', 'reviewedByEmail', 'reviewedAtIso',
+        'submittedAtIso', 'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid == applicantUid && isValidId(data.uid)
+      && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+      && data.fatherOrGuardianName is string && data.fatherOrGuardianName.size() >= 2 && data.fatherOrGuardianName.size() <= 80
+      && data.dob is string && data.dob.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+      && data.partnerType in ['Hostel / PG Owner', 'Room / Home Landlord', 'Property Manager', 'Verified Agent / Broker']
+      && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 120
+      && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24
+      && data.emergencyContactName is string && data.emergencyContactName.size() >= 2 && data.emergencyContactName.size() <= 80
+      && data.emergencyContactPhone is string && data.emergencyContactPhone.size() >= 7 && data.emergencyContactPhone.size() <= 24
+      && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+      && data.state is string && data.state.size() >= 2 && data.state.size() <= 60
+      && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+      && data.pinCode is string && data.pinCode.matches('^[1-9][0-9]{5}$')
+      && data.address is string && data.address.size() >= 10 && data.address.size() <= 260
+      && data.gstOrRegNo is string && data.gstOrRegNo.size() <= 40
+      && data.aadhaarLast4 is string && (data.aadhaarLast4 == '' || data.aadhaarLast4.matches('^[0-9]{4}$'))
+      && data.panLast4 is string && (data.panLast4 == '' || data.panLast4.matches('^[0-9]{3}[A-Z]$'))
+      && data.aadhaarFrontUrl is string && (data.aadhaarFrontUrl == '' || data.aadhaarFrontUrl.matches('^/api/partner-kyc/file/[a-f0-9-]{36}\\.(jpg|png|webp)$'))
+      && data.aadhaarBackUrl is string && (data.aadhaarBackUrl == '' || data.aadhaarBackUrl.matches('^/api/partner-kyc/file/[a-f0-9-]{36}\\.(jpg|png|webp)$'))
+      && data.selfieUrl is string && data.selfieUrl.matches('^/api/partner-kyc/file/[a-f0-9-]{36}\\.(jpg|png|webp)$')
+      && data.safetyDeclarationAccepted is bool
+      && data.planTier in ['Starter', 'Growth', 'Campus Chain']
+      && data.billingCycle in ['Monthly', 'Annual']
+      && data.amountINR is number && data.amountINR >= 99 && data.amountINR <= 200000
+      && data.subscriptionId is string && isValidId(data.subscriptionId)
+      && data.verificationStatus in ['Pending Verification', 'Approved', 'Rejected']
+      && data.reviewNote is string && data.reviewNote.size() <= 400
+      && data.reviewedByEmail is string && data.reviewedByEmail.size() <= 160
+      && data.reviewedAtIso is string && data.reviewedAtIso.size() <= 48
+      && data.submittedAtIso is string && data.submittedAtIso.size() >= 8 && data.submittedAtIso.size() <= 48
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    match /partner_applications/{applicantUid} {
+      allow get: if isSignedIn() && isValidId(applicantUid) && resource != null && (
+        request.auth.uid == applicantUid
+        || isAdmin()
+        || isActiveAuthorizedStaff()
+      );
+      allow list: if isAdmin() || isActiveAuthorizedStaff();
+      allow create: if isVerifiedUser()
+        && isValidId(applicantUid)
+        && request.auth.uid == applicantUid
+        && isValidPartnerApplication(incoming(), applicantUid)
+        && incoming().safetyDeclarationAccepted == true
+        && incoming().verificationStatus == 'Pending Verification'
+        && incoming().reviewNote == ''
+        && incoming().reviewedByEmail == ''
+        && incoming().reviewedAtIso == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(applicantUid)
+        && incoming().uid == existing().uid
+        && incoming().subscriptionId == existing().subscriptionId
+        && incoming().planTier == existing().planTier
+        && incoming().billingCycle == existing().billingCycle
+        && incoming().amountINR == existing().amountINR
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (isAdmin() || isActiveAuthorizedStaff())
+            && incoming().aadhaarLast4 == existing().aadhaarLast4
+            && incoming().aadhaarFrontUrl == existing().aadhaarFrontUrl
+            && incoming().aadhaarBackUrl == existing().aadhaarBackUrl
+            && incoming().verificationStatus in ['Pending Verification', 'Approved', 'Rejected']
+            && incoming().reviewNote is string && incoming().reviewNote.size() <= 400
+            && incoming().reviewedByEmail is string && incoming().reviewedByEmail.size() <= 160
+            && (isAdmin() || (request.auth.token.email is string && incoming().reviewedByEmail.lower() == request.auth.token.email.lower()))
+            && incoming().reviewedAtIso is string && incoming().reviewedAtIso.size() <= 48
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'verificationStatus', 'reviewNote', 'reviewedByEmail', 'reviewedAtIso', 'updatedAt'
+            ])
+          )
+          || (
+            request.auth.uid == applicantUid
+            && existing().verificationStatus == 'Rejected'
+            && isValidPartnerApplication(incoming(), applicantUid)
+            && incoming().safetyDeclarationAccepted == true
+            && incoming().verificationStatus == 'Pending Verification'
+            && incoming().reviewNote == ''
+            && incoming().reviewedByEmail == ''
+            && incoming().reviewedAtIso == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'fatherOrGuardianName', 'dob', 'partnerType',
+              'businessName', 'phone', 'emergencyContactName', 'emergencyContactPhone', 'email',
+              'state', 'city', 'pinCode', 'address', 'gstOrRegNo',
+              'aadhaarLast4', 'panLast4', 'aadhaarFrontUrl', 'aadhaarBackUrl', 'selfieUrl',
+              'safetyDeclarationAccepted',
+              'verificationStatus', 'reviewNote', 'reviewedByEmail', 'reviewedAtIso',
+              'submittedAtIso', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(applicantUid);
+    }
+  }
+}

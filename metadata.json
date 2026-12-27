@@ -1,0 +1,10 @@
+{
+  "name": "INZO",
+  "description": "Student hostel booking, nearby city residence discovery, verified roommate matching, and real-time secure campus chat.",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
